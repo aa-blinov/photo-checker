@@ -1,25 +1,55 @@
 [project]
 name = "photo-checker"
-version = "0.1.0"
-description = "Photo analysis script for face checking with YuNet detector"
+version = "0.2.0"
+description = "Check a portrait photograph against pluggable rules (white background, one centred untilted face)"
 authors = [
     { name = "Alexander Blinov", email = "iam@blinovcorp.ru" }
 ]
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "opencv-python>=4.8.0",
     "numpy>=1.24.0",
     "pydantic>=2.0.0",
     "Pillow>=10.0.0",
+    # tomllib входит в стандартную библиотеку с Python 3.11; на 3.10 нужен tomli.
+    "tomli>=2.0.1; python_version < '3.11'",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+    "build>=1.2",
+]
+
+[project.scripts]
+photo-checker = "photo_checker.cli:main"
+
+# Встроенные проверки регистрируются также entry points: любой внешний
+# плагин может объявить свои проверки в той же группе photo_checker.checks.
+[project.entry-points."photo_checker.checks"]
+background = "photo_checker.checks:BackgroundCheck"
+face = "photo_checker.checks:FaceDetectionCheck"
+image_size = "photo_checker.checks:ImageSizeCheck"
+face_size = "photo_checker.checks:FaceSizeCheck"
+centering = "photo_checker.checks:CenteringCheck"
+tilt = "photo_checker.checks:TiltCheck"
+sharpness = "photo_checker.checks:SharpnessCheck"
+
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-where = ["."]
+include = ["photo_checker*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: tests over real downloaded photographs (scripts/fetch_test_images.py)",
+]
 
 [tool.black]
 line-length = 100
