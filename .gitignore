@@ -60,6 +60,12 @@ test_imgs/
 faces/
 outputs
 
+# Downloaded real photographs for integration tests (scripts/fetch_test_images.py)
+tests/fixtures/real/
+
+# Downloaded evaluation dataset (scripts/fetch_dataset.py)
+tests/fixtures/dataset/
+
 # Logs
 *.log
 
