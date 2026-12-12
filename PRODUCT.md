@@ -6,10 +6,11 @@
 
 cli
 
-The product is a Python module and a command line script, version 0.1.0,
+The product is an installable Python package (`photo_checker`) and a command
+line script (`photo-checker`, plus the legacy `photo.py`), version 0.2.0,
 running on CPython 3.10 or newer. The interface is the JSON object that comes
-out of stdout and the debug image that a failed run writes. There is no server
-and no database.
+out of stdout, the exit code, and the annotated image that a failed run writes.
+There is no server and no database.
 
 ## Users
 
@@ -58,11 +59,12 @@ threshold and leave the person to work out what the threshold meant. This one
 writes the landmarks onto the photo and marks the centre of the frame, so the
 reason for a rejection is a picture.
 
-The second is that the four rules are not welded to the module. The detector
-sits behind an interface with one method, the validators take their
-thresholds as constructor arguments, and the pipeline takes a list. A second
-rule set is a second `PhotoAnalyzer` built in the calling code, with no fork
-of `photo.py`.
+The second is that the rules are not welded to the module. The detector
+sits behind an interface, the checks take their thresholds as constructor
+arguments, and every check is a plugin resolved through a registry by name,
+by import path, or by entry point. A second rule set is a config file, a
+profile, or a passed-in check list — with no fork of the package. A stricter
+built-in `document` profile ships alongside the original `default` one.
 
 The repository holds no comparison with another tool and no measurement of
 this one against any, so nothing here says how it stands next to a
@@ -76,9 +78,13 @@ between runs.
 
 Three things happen around a run that a caller has to know about.
 
-The first run downloads the YuNet detector, 232,589 bytes, from the
-opencv_zoo repository into the working directory, and prints a line about the
-download in front of the JSON.
+The first run with a face check downloads the YuNet detector, 232,589 bytes,
+from the project's public bucket (`photo-checker-models`, Backblaze B2;
+GitHub opencv_zoo is the fallback) into the user cache
+(`~/.cache/photo-checker/`) and prints a line about the download on stderr,
+so stdout stays pure JSON. The file is verified against a pinned sha256
+before use. A model file in the working directory is still picked up when
+present, and `PHOTO_CHECKER_MODEL_URL` can point at an internal mirror.
 
 The first run on a photograph that fails writes an image into `outputs/`. The
 directory is created on demand and is gitignored, so it grows with no cleanup
@@ -107,20 +113,48 @@ Confirmed by the code:
 - The thresholds are constructor arguments, and the pipeline and the detector
   are arguments of the facade.
 - The output is one JSON object on stdout, printed with `exclude_unset=True`.
+- Checks are plugins resolved through a registry: by name, by import path
+  (`module:Class`), or by the `photo_checker.checks` entry-point group of an
+  installed package. The `default` profile is the original four checks in the
+  original order; the `document` profile adds image size, face size and
+  sharpness with stricter parameters.
+- The pipeline runs in `fail_fast` mode by default (first failure wins), or
+  `collect_all`: every runnable check runs, all measurements are filled in,
+  and `failures` lists each failure while `code` still names the first.
+- A check that needs a face placed before any face-finding check is a
+  configuration error at construction, not a silent pass. A check that
+  raises becomes a `check_error` failure.
+- Exit codes: 0 all passed, 1 a check failed, 2 the run failed (missing file,
+  bad config, unknown check). `--exit-zero` restores the legacy always-0.
+- Configuration comes from a JSON/TOML file as well as CLI flags: profile,
+  mode, explicit check list with parameters, detector, debug output.
+- The annotated image preserves the photograph's aspect ratio (letterbox,
+  no stretching), draws the face box, the centering tolerance rectangle
+  for the configured thresholds, and a banner with the failure code.
+- `faces_count` is the real detected count, also for `multiple_faces`.
+- The detector is created lazily: custom check sets without a face check
+  never construct YuNet and never download the model.
+- Batches reuse one analyzer session (pipeline and detector built once);
+  optional `--jobs` parallelism gives each thread its own detector. The
+  detector input is capped at 1280px by default for weak CPUs (coordinates
+  mapped back; see `docs/performance.md` for measurements and for where
+  lower caps start losing tiny faces).
 
 Deliberately not true, and worth knowing before a change:
 
-- The exit code is 0 for a failed check.
-- The messages in `text`, the usage line and the file-not-found line are
-  Russian. The `code` values are English.
-- `photo.py` is not importable after an install; the manifest declares no
-  package and no module.
-- The frame and the sample photographs are not in the repository, because
-  `faces/` and `test_imgs/` are gitignored.
-- There is no test suite, and no CI on `master`.
-- The detector's score threshold is OpenCV's default, and the pitch angle is
-  a two-dimensional estimate taken from the angle of the nose against the
-  midpoint of the eyes.
+- The messages in `text` are Russian; CLI help and errors are English. The
+  `code` values are English.
+- The frame file (`faces/img/border_black.png`) is still not in the
+  repository, because `faces/` is gitignored. The annotated image no longer
+  needs it: without a border file the canvas is the photograph itself.
+- Sample photographs are not committed either; integration tests download
+  real ones (and derive variants) with `scripts/fetch_test_images.py` into
+  the gitignored `tests/fixtures/real/`.
+- The pitch angle is a two-dimensional estimate taken from the angle of the
+  nose against the midpoint of the eyes. The detector's score threshold is
+  a parameter now (0.7 by default, measured on a 200-portrait dataset:
+  recall 93.5% → 100% at the old 0.9, no false faces on 30 landscapes;
+  see `docs/evaluation.md`).
 
 Not decided, and to be answered by the owner:
 
@@ -132,9 +166,9 @@ Not decided, and to be answered by the owner:
 
 ## Brand Commitments
 
-**Name:** the repository and the distribution are `photo-checker`, the module
-is `photo.py`. The first README called the tool Photo Validator, and the
-GitHub description is empty, so the name has never been settled in one place.
+**Name:** the repository, the distribution, the package and the console
+command are `photo-checker` / `photo_checker`. `photo.py` remains as a
+compatibility entry point.
 **Voice:** the code speaks in English identifiers and Russian sentences. The
 message a user reads is Russian.
 
@@ -145,8 +179,9 @@ a black frame.
 
 ## Evidence on Hand
 
-- `photo.py` holds every rule, every threshold, every error code and the
-  command line. It is 498 lines.
+- The `photo_checker` package holds every rule, threshold and error code;
+  `photo.py` is a compatibility shim over it. A test suite (unit plus
+  integration over real downloaded photographs) runs in CI.
 - `pyproject.toml` holds the dependencies (opencv-python, numpy, pydantic,
   Pillow), the Python floor, and the ruff and black settings.
 - `uv.lock` holds the resolved versions: numpy 1.26.4, opencv-python

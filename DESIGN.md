@@ -33,9 +33,12 @@ a JSON object on stdout and, when a rule fails, one picture written into
 `outputs/`.
 
 That picture is the whole visual output, and the code draws it with a fixed
-set of marks: five red dots for the landmarks, a green line between the eyes,
-a cyan dot for the nose and a yellow cross at the centre of the frame. The
-photograph sits under them at half opacity, over a black ground.
+set of marks: five red dots with white outlines for the landmarks, a green
+line between the eyes, a cyan ring around the nose, a white box around the
+face, a yellow cross at the centre with the centering tolerance rectangle
+around it, and a dark banner across the top carrying the failure code and
+message. The photograph itself is the ground, letterboxed onto a dark
+canvas when the frame proportions differ — never stretched.
 
 Every decision in this document concerns one diagram. They are written down so
 that a change to the marks is a deliberate change rather than a drift.
@@ -98,17 +101,14 @@ terminal's.
 
 ## Layout
 
-One picture, one size: the frame. When `faces/img/border_black.png` is
-missing, the frame is 1000 by 1000 pixels of black. When the file is there,
-the frame's own size decides everything and the photograph is resized to it.
+One picture, drawn at the photograph's size (capped at 1600 px on the long
+side). When `faces/img/border_black.png` exists, its size is the canvas and
+the photograph is fitted inside it; otherwise the photograph is the canvas.
 
-The photograph is stretched to the frame, not letterboxed. `cv2.resize` takes
-the width and the height and ignores the aspect ratio, so a 1152 by 560
-photograph comes out square. The landmarks are scaled by the same two
-factors, so they stay on top of the face they came from.
-
-There is no margin and no padding around the photograph inside the frame.
-The reference picture carries the border.
+The photograph is fitted, not stretched: it keeps its aspect ratio and is
+letterboxed onto the dark canvas, so a 1152 by 560 photograph stays 1152 by
+560 with dark fields if the canvas is squarer. The landmarks are scaled by
+the single fit factor, so they stay on top of the face they came from.
 
 ## Elevation & Depth
 
@@ -138,11 +138,16 @@ because a picture is a rectangle.
 
 ### The debug image
 
-- **Shape:** the frame's rectangle, with the photograph stretched across it.
-- **Ground:** black, or the reference picture when it is in the checkout.
-- **Photograph:** at alpha 128, so the frame shows through.
-- **Marks:** the five landmarks, the eye line, the nose and the cross, in
-  the four colours above.
+- **Shape:** the canvas rectangle, with the photograph fitted inside at its
+  own aspect ratio.
+- **Ground:** dark neutral, or the reference picture when it is in the checkout.
+- **Photograph:** opaque, at full quality (JPEG 92). The marks must read
+  against the face itself, not through a veil.
+- **Marks:** the face box in white, the five landmarks with white outlines,
+  the eye line, the nose ring, the centre cross, the centering tolerance
+  rectangle in the cross colour, and a top banner with the failure code and
+  message in a system font (degrading to the ASCII code alone when no
+  Cyrillic font is found).
 - **File:** a JPEG, written to `outputs/cn_<original name>` with the
   original extension. The result carries the path in `debug_image_path`.
 
@@ -167,12 +172,13 @@ because a picture is a rectangle.
 
 ### Don't:
 
-- **Don't** add a colour, a font or a shape to the debug image. A fifth
-  mark has to mean a fifth measurement, and there are four measurements.
-- **Don't** put the marks on a panel or under a caption. The photograph is
-  the picture.
-- **Don't** draw the photograph opaque over the frame. The border is the
-  only thing that shows where the picture ends.
+- **Don't** add a colour, a font or a shape to the debug image that does not
+  name a measured thing: the box is the detected face, the rectangle is the
+  centering tolerance, the banner is the verdict.
+- **Don't** stretch the photograph to fit a canvas. Distortion moves the
+  landmarks off the features they describe.
+- **Don't** draw the photograph translucent over a frame. The face under
+  the marks is the evidence; keep it legible.
 - **Don't** rely on the colour alone. Red against green is the pair that a
   reader with deuteranopia tells apart least well, and the picture carries
   no legend.

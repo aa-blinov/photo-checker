@@ -26,7 +26,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Replace this block with the stack's toolchain.
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -34,12 +33,13 @@ jobs:
       - name: Install
         run: |
           python3 -m pip install --upgrade pip
-          # pip install -e '.[dev]'
+          python3 -m pip install -e '.[dev]'
+
+      - name: Lint
+        run: python3 -m ruff check photo_checker photo.py tests scripts examples
 
       - name: Test
-        # run: python3 -m pytest -q
-        run: echo "Replace with the test command for this stack."
+        run: python3 -m pytest -q -m "not integration"
 
       - name: Build
-        # run: python3 -m build
-        run: echo "Replace with the build command for this stack."
+        run: python3 -m build

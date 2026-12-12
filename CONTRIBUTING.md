@@ -26,10 +26,15 @@ Thanks for looking at photo-checker.
 ## Running the checks
 
 ```bash
-echo 'replace with the test command'
+uv sync --extra dev
+uv run pytest -q -m "not integration"    # unit tests
+uv run python scripts/fetch_test_images.py   # real photos for integration tests
+uv run pytest -q                          # unit + integration
+uv run ruff check photo_checker photo.py tests scripts examples
 ```
 
-The house-style check runs in CI on every pull request. To run it locally:
+Lint, unit tests and the package build run in CI on every pull request.
+The house-style check runs in a separate workflow. To run it locally:
 
 ```bash
 python3 scripts/housecheck.py --strict .

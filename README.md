@@ -1,11 +1,21 @@
 # photo-checker
 
-Check a portrait photograph against four rules and get the answer as JSON: the
-background is white, exactly one face is found, the nose is near the middle,
-and the head is not tilted. When a rule fails, the run also writes a picture
-of the detected landmarks, so a rejection can be looked at instead of guessed
-at.
+Check a portrait photograph against pluggable rules and get the verdict as
+JSON: the background is white, exactly one face is found, the nose is near
+the middle, and the head is not tilted. When a rule fails, the run also
+writes an annotated copy of the photo — face box, landmarks, eye line,
+centre target and the failure banner — so a rejection can be looked at
+instead of guessed at.
 
+Checks are plugins. The four original rules are the `default` profile;
+a stricter `document` profile adds image size, face size and sharpness.
+You can pick checks by name on the command line, reorder or retune them in
+a JSON/TOML config file, drop in your own check class, or publish it as an
+entry-point plugin. Nothing else changes: the JSON verdict, the `code`
+strings and the default thresholds are the original ones.
+
+[![CI](https://github.com/aa-blinov/photo-checker/actions/workflows/ci.yml/badge.svg)](https://github.com/aa-blinov/photo-checker/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 ---
@@ -13,39 +23,49 @@ at.
 ## Quick start
 
 ```bash
-uv sync
-uv run photo.py path/to/photo.jpg
+pip install photo-checker        # or: uv sync, in a checkout
+photo-checker path/to/photo.jpg
 ```
 
-Python 3.10 or newer. In a pip environment, `pip install -e .` pulls in the
-same four dependencies; pip refuses the install on an older interpreter
-because the manifest sets the floor at 3.10.
+Python 3.10 or newer. In a checkout:
 
-The first run downloads the YuNet face detector, 232,589 bytes, into the
-current directory and prints a line about the download. Every run after that
-prints the result and nothing else.
+```bash
+uv sync
+uv run photo-checker path/to/photo.jpg
+uv run photo.py path/to/photo.jpg   # legacy entry point, same CLI
+```
 
-The result is one JSON object on stdout. A photo that passes every rule:
+The first run downloads the YuNet face detector (232 KB) into your user
+cache (`~/.cache/photo-checker/`); the notice goes to stderr, so stdout
+always carries nothing but the result. The download comes from the project's
+public bucket (`photo-checker-models` on Backblaze B2) with the GitHub
+opencv_zoo copy as fallback, and the file is verified against a pinned
+sha256 before use. Set `PHOTO_CHECKER_YUNET_MODEL` to use a model file of
+your own, `PHOTO_CHECKER_MODEL_URL` to point at a mirror (e.g. an internal
+one for offline sites), or `--model` on the command line.
+
+A photo that passes every rule:
 
 ```json
 {
   "success": true,
   "metadata": {
-    "image_size": {
-      "width_px": 640,
-      "height_px": 640
-    },
-    "background_white_ratio_percent": 38.8,
+    "image_size": {"width_px": 512, "height_px": 512},
+    "background_white_ratio_percent": 33.0,
     "faces_count": 1,
-    "centering_horizontal_percent": 4.4,
-    "centering_vertical_percent": 23.8,
-    "eye_angle_degrees": -2.03,
-    "pitch_angle_degrees": -3.68
+    "centering_horizontal_percent": 3.3,
+    "centering_vertical_percent": 10.7,
+    "eye_angle_degrees": -0.62,
+    "pitch_angle_degrees": -3.43,
+    "duration_ms": 34.6
   }
 }
 ```
 
-A photo that fails:
+A photo that fails has a stable machine-readable `code`, a Russian `text`
+message, the measurements taken before the failure, every failure found
+(in the default mode there is exactly one), and the path to the annotated
+image:
 
 ```json
 {
@@ -53,125 +73,185 @@ A photo that fails:
   "code": "background_not_white",
   "text": "Фон не белый",
   "metadata": {
-    "image_size": {
-      "width_px": 640,
-      "height_px": 640
-    },
-    "background_white_ratio_percent": 0.0
+    "image_size": {"width_px": 640, "height_px": 640},
+    "background_white_ratio_percent": 0.0,
+    "duration_ms": 12.3
   },
-  "debug_image_path": "outputs/cn_dark.jpg"
+  "debug_image_path": "outputs/cn_dark.jpg",
+  "failures": [{"code": "background_not_white", "text": "Фон не белый", "check": "background"}]
 }
 ```
 
-The exit code is 0 in both cases. The `success` field is the verdict.
+## Exit codes and output formats
 
-## What it does
+| Exit code | Meaning |
+| --- | --- |
+| `0` | every photograph passed |
+| `1` | at least one photograph failed a check |
+| `2` | the run itself failed: missing file, bad config, unknown check |
 
-- **Measures the white background.** Pixels with saturation below 30 and
-  brightness above 200 count as white, and at least 30% of the image has to be
-  white. A photo below that gets the code `background_not_white`.
-- **Finds the face.** The YuNet detector returns the five landmarks of a face:
-  the eyes, the nose and the corners of the mouth. No face is
-  `face_not_recognized`, two faces are `multiple_faces`.
-- **Checks that the face is centred.** The nose landmark has to sit within 10%
-  of the half-width and 25% of the half-height of the image centre. The four
-  failures are told apart: `centering_left`, `centering_right`,
-  `centering_up`, `centering_down`.
-- **Checks that the head is not tilted.** The angle of the line between the
-  eyes gives the roll, and the angle of the nose against the midpoint of the
-  eyes gives the pitch. Both have to stay within 15 degrees:
-  `tilt_left`, `tilt_right`, `tilt_up`, `tilt_down`.
-- **Draws the failure.** When a check fails, the photo is scaled into the
-  reference frame and written to `outputs/cn_<original filename>`, with red dots
-  on the five landmarks, a green line between the eyes, a cyan nose and a
-  yellow cross at the centre of the frame. The frame is 1000 by 1000 when the
-  frame file is missing, which is the case in a fresh checkout.
-- **Reports the measurements.** Every result carries the numbers behind the
-  verdict: the white ratio, the face count, the two centring offsets, the roll
-  and the pitch. Only the measurements taken before the first failure are
-  there.
-
-## How it works
+`--exit-zero` restores the old behaviour (always `0`). With several files
+the JSON payload is an array; with one file it is a single object, as
+before. `--format text` prints one human line per photo instead:
 
 ```
-photo.py <path>
-  PhotoAnalyzer.analyze()
-    cv2.imread the file
-    ValidationPipeline.execute(PhotoContext)
-      BackgroundValidator      background_white_ratio_percent
-      FaceDetectionValidator   faces_count, face_data
-      CenteringValidator       centering_horizontal_percent, centering_vertical_percent
-      TiltValidator            eye_angle_degrees, pitch_angle_degrees
-    DebugVisualizer            only when a validator failed
+OK   portrait.jpg  [white=33.0%, faces=1, centering=(3.3%, 10.7%), roll=-0.62° pitch=-3.43°]
+FAIL tilted.jpg  [tilt_right] Голова наклонена вправо
+     annotated: outputs/cn_tilted.jpg
 ```
 
-A validator returns `None` to pass, or a `Result` to fail. The pipeline runs
-them in the order above, stops at the first failure and returns it. A photo
-with a dark background never reaches the face detector, which is why its
-result carries no face count.
+Directories are accepted as arguments (add `--recursive` to walk them);
+only image files inside are processed. A batch reuses one analyzer session
+for all files; `--jobs N` parallelizes it (each worker gets its own
+detector), and `--max-dimension PX` caps the detector input size — 1280 by
+default, which keeps verdicts on portraits while bounding detector cost on
+weak CPUs. Details and measurements: [docs/performance.md](docs/performance.md).
 
-`PhotoContext` is what the validators share: the decoded image, its size, the
-face that was found and the metadata being filled in as the run goes.
+## The checks
 
-The centring check uses the nose landmark, index 2 of the five YuNet returns.
-The tilt check uses the two eyes, index 0 and index 1, for the roll and the
-nose against their midpoint for the pitch.
+Run `photo-checker --list-checks` for the live list. Built-in checks:
 
-## Configuration
+| Name | What it measures | Default threshold | Failure codes |
+| --- | --- | --- | --- |
+| `background` | share of near-white, low-saturation pixels | at least 30% | `background_not_white` |
+| `face` | YuNet finds exactly one face | exactly 1 | `face_not_recognized`, `multiple_faces` |
+| `centering` | nose landmark vs. frame centre | ±10% horizontal, ±25% vertical | `centering_left/right/up/down` |
+| `tilt` | eye-line roll and nose pitch | ±15° | `tilt_left/right/up/down` |
+| `image_size` | frame dimensions | at least 300×300 px | `image_too_small`, `image_too_large` |
+| `face_size` | face box height vs. frame height | 15%–95% | `face_too_small`, `face_too_large` |
+| `sharpness` | Laplacian variance | at least 100 | `image_too_blurry` |
 
-The thresholds are constructor arguments. The defaults are the rules the
-module was written to, and a different set of rules is a different validator.
+The first four rows are the original rules with the original defaults;
+the last three appear only in the `document` profile (or when you ask for
+them by name). The `code` strings are the public contract and never
+change; `text` is a message and may be translated.
 
-| Option | Default | Where it is set |
-| --- | --- | --- |
-| `min_white_ratio` | `0.30` | `BackgroundValidator(min_white_ratio=...)` |
-| `horizontal_threshold` | `0.10` | `CenteringValidator(horizontal_threshold=...)` |
-| `vertical_threshold` | `0.25` | `CenteringValidator(vertical_threshold=...)` |
-| `max_angle` | `15.0` | `TiltValidator(max_angle=...)` |
-| model path | `face_detection_yunet_2023mar.onnx` | `YuNetFaceDetector(model_path=...)` |
-| frame path | `faces/img/border_black.png` | `DebugVisualizer(border_path=...)` |
+### Profiles and modes
 
-Two paths are relative to the working directory. The model is downloaded there
-when it is missing. The frame is the reference picture the debug image is drawn
-over; when it is missing, a black 1000 by 1000 frame is used instead.
+- `--profile default` — the four original checks, original order.
+- `--profile document` — stricter set for ID-style photos: minimum
+  400×400 px, over 50% white background, face at least 25% of the frame
+  height, sharpness at least 100, plus the original centering/tilt.
+- `--mode fail_fast` (default) — stop at the first failure; `metadata`
+  carries only what was measured before it.
+- `--mode collect_all` — run every check that can run, fill in all
+  measurements, and list every failure in `failures`. Checks that need a
+  face are skipped (and named in `metadata.extra.skipped_checks`) when no
+  face was found.
 
-The pipeline order and the detector are arguments of `PhotoAnalyzer` as well, so
-a caller that wants a fifth rule passes the whole list:
+## Writing your own check (plugin)
+
+A check is a class with a `name`, a `description`, optional `requires_face`
+/ `provides_face` flags, and a `validate(context)` method that returns
+`None` to pass or a `CheckFailure(code, text)` to fail. Measurements go to
+`context.metadata` fields or to the free-form `context.set_extra(key,
+value)` dict, which lands in `metadata.extra`. See
+[`examples/custom_check.py`](examples/custom_check.py) for a complete,
+runnable example (mean brightness).
+
+Three ways to plug it in:
+
+1. **Config file** — name the class by import path:
+
+   ```json
+   {"checks": [
+     {"name": "background"},
+     {"name": "face"},
+     {"name": "examples.custom_check:PhotographerCheck", "params": {"min_brightness": 100}}
+   ]}
+   ```
+
+2. **Library code** — pass instances (or a detector of your own) to
+   `PhotoAnalyzer(checks=[...])`. The detector is created lazily: custom
+   checks without a face check never touch YuNet.
+
+3. **Entry point** — declare your check in your own package:
+
+   ```toml
+   [project.entry-points."photo_checker.checks"]
+   photographer = "my_package.checks:PhotographerCheck"
+   ```
+
+   It is discovered automatically and shows up in `--list-checks`.
+
+The pipeline validates dependencies at construction: a check with
+`requires_face=True` placed before any face-producing check is a
+configuration error, not a silent pass. A plugin that raises is reported
+as a `check_error` failure instead of crashing the run.
+
+## Configuration file
+
+`--config photo.json` (or `.toml`, same structure) sets the profile, the
+mode, an explicit check list with per-check parameters, the detector and
+the debug output:
+
+```json
+{
+  "profile": "document",
+  "mode": "collect_all",
+  "checks": [
+    {"name": "background", "params": {"min_white_ratio": 0.5}},
+    {"name": "face"},
+    {"name": "centering", "params": {"horizontal_threshold": 0.15}},
+    {"name": "tilt", "params": {"max_angle": 20}}
+  ],
+  "detector": {"score_threshold": 0.85},
+  "debug": {"enabled": true, "output_dir": "annotated"}
+}
+```
+
+Command-line options (`--profile`, `--check`, `--exclude-check`,
+`--mode`, `--no-debug`, `--output-dir`, `--model`, `--score-threshold`)
+override the file. `--check background,face` runs exactly those checks, in
+that order.
+
+## Library use
 
 ```python
-analyzer = PhotoAnalyzer(
-    image_path="photo.jpg",
-    validators=[
-        BackgroundValidator(),
-        FaceDetectionValidator(YuNetFaceDetector()),
-        CenteringValidator(horizontal_threshold=0.15),
-        TiltValidator(max_angle=20.0),
-    ],
-)
+from photo_checker import PhotoAnalyzer, AnalyzerConfig
+
+# defaults
+result = PhotoAnalyzer("photo.jpg").analyze()
+
+# profile + collect everything you can measure
+result = PhotoAnalyzer("photo.jpg", config=AnalyzerConfig(profile="document", mode="collect_all")).analyze()
+
+# your own rule set (old `validators=` spelling still works)
+from photo_checker import BackgroundCheck, FaceDetectionCheck, CenteringCheck
+result = PhotoAnalyzer("photo.jpg", checks=[BackgroundCheck(), FaceDetectionCheck(), CenteringCheck()]).analyze()
 ```
+
+`PhotoAnalyzer.analyze_image(image)` accepts an already decoded BGR array.
 
 ## Development
 
 ```bash
-uv sync                            # install the runtime dependencies
-uv run photo.py <photo>            # check one photo
-uv tool run ruff check photo.py    # lint, with the settings in pyproject.toml
+uv sync --extra dev
+uv run pytest -q -m "not integration"   # unit tests
+uv run python scripts/fetch_test_images.py   # download real photos + derived variants
+uv run pytest -q                        # everything, incl. real-photo integration
+uv run ruff check photo_checker photo.py tests scripts examples
+python -m build                         # wheel + sdist
 ```
 
-ruff and black are configured in `pyproject.toml` with a line length of 100,
-but neither is a declared dependency, so `uv sync` does not install them.
-`uv tool run ruff check photo.py` runs the lint in an isolated environment.
-
-There is no test suite and no build step. `photo.py` is a script that runs
-from the repository root.
+The integration tests run against real downloaded photographs (Wikimedia
+Commons portraits and a group photo, randomuser.me portraits, a picsum
+landscape) plus deterministic variants derived from them — rotated,
+shifted, blurred, tiled. The pictures live in `tests/fixtures/real/`,
+are gitignored, and are fetched by the script above.
 
 | Path | What it holds |
 | --- | --- |
-| `photo.py` | The whole module: the models, the detector, the four validators, the pipeline, the visualizer and the command line at the bottom of the file. |
-| `pyproject.toml` | The dependencies, the Python floor, the ruff and black settings. |
-| `uv.lock` | The resolved versions: numpy 1.26.4, opencv-python 4.11.0.86, pillow 12.0.0, pydantic 2.12.5. |
-| `outputs/` | The debug images a failed run writes. Created on demand, not tracked. |
+| `photo_checker/` | The package: models, detector, registry, checks, pipeline, config, analyzer, visualizer, CLI. |
+| `photo.py` | Compatibility shim: re-exports the old module API and runs the same CLI. |
+| `examples/custom_check.py` | A complete external check plugin. |
+| `scripts/fetch_test_images.py` | Downloads the real test photographs and builds the derived variants. |
+| `tests/` | Unit tests plus integration tests over the real photographs. |
 
 ## License
 
 MIT, © Alexander Blinov. See [LICENSE](LICENSE).
+
+Test photographs are downloaded at test time from their sources and are
+not redistributed by this repository; see `scripts/fetch_test_images.py`
+for sources and terms.

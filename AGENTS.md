@@ -1,109 +1,95 @@
 # AGENTS.md — agent context for `photo-checker`
 
-A single Python module that checks a portrait photograph against four rules
-and prints the verdict as JSON. There is no test suite, no CI on `master`, and
-no interface beyond the stdout of one command and the debug images a failed run
-writes into `outputs/`.
+An installable Python package (`photo_checker`) plus a CLI that checks a
+portrait photograph against pluggable rules and prints the verdict as JSON.
+Checks are plugins resolved through a registry. Tests: unit tests and
+integration tests over real downloaded photographs.
 
 This file is what you need to work on the project without reading all of it.
 
 ## Run / build / test
 
 ```bash
-uv sync                                 # install the runtime dependencies
-uv run photo.py <photo>                 # check one photo, the JSON goes to stdout
-uv tool run ruff check photo.py         # lint, with the settings in pyproject.toml
-uv tool run ruff format --diff photo.py # formatting check
+uv sync --extra dev                              # install runtime + dev deps
+uv run photo-checker <photo>                     # check one photo (also: uv run photo.py <photo>)
+uv run pytest -q -m "not integration"            # unit tests
+uv run python scripts/fetch_test_images.py       # download real photos into tests/fixtures/real/
+uv run pytest -q                                 # unit + integration over downloaded photos
+uv run ruff check photo_checker photo.py tests scripts examples
+uv run python -m build                           # wheel + sdist
 ```
 
-There is nothing to build and nothing to test. `photo.py` is a script that
-runs from the repository root, and the manifest declares a setuptools build so
-that the four dependencies can be installed, not so that a package can be
-imported.
-
-Python 3.10 or newer. The locked versions are numpy 1.26.4,
-opencv-python 4.11.0.86, pillow 12.0.0 and pydantic 2.12.5.
+Python 3.10 or newer. Runtime dependencies: opencv-python, numpy, pydantic,
+Pillow, and tomli on Python < 3.11 (tomllib is stdlib from 3.11).
 
 ## Where things live
 
 | Path | What it holds |
 | --- | --- |
-| `photo.py` | Everything. The pydantic models, the detector behind its interface, the four validators, the pipeline, the visualizer, and the command line at the bottom of the file. 498 lines. |
-| `pyproject.toml` | The dependency list, the Python floor, the ruff and black settings. |
-| `uv.lock` | The resolved versions. |
-| `outputs/` | The debug images. Created by a failed run, gitignored. |
-| `faces/img/border_black.png` | The reference frame. Not in the repository, `faces/` is gitignored. |
-| `face_detection_yunet_2023mar.onnx` | The detector model. Downloaded on the first run, gitignored. |
+| `photo_checker/` | The package: `models`, `detectors`, `checks`, `registry`, `pipeline`, `config`, `analyzer`, `visualizer`, `cli`. |
+| `photo.py` | Compatibility shim re-exporting the old module API; runs the same CLI. Kept so `uv run photo.py <photo>` and old imports keep working. |
+| `examples/custom_check.py` | A complete external check plugin (mean brightness). |
+| `scripts/fetch_test_images.py` | Downloads real test photos (Wikimedia, randomuser.me, picsum) into `tests/fixtures/real/` (gitignored) and derives rotated/shifted/blurred/tiled variants. |
+| `tests/` | Unit tests (`test_checks`, `test_pipeline_plugins`, `test_config`, `test_analyzer`, `test_cli`, `test_visualizer`) and integration tests over the downloaded photos (`test_real_images`, marked `integration`, skipped when fixtures are absent). |
+| `faces/img/border_black.png` | Optional reference frame for the annotated image. Not in the repository; the visualizer works without it. |
+| the YuNet model | Downloaded on first face detection into `~/.cache/photo-checker/` from the public bucket `photo-checker-models` (Backblaze B2, `f003.backblazeb2.com/file/photo-checker-models/face_detection_yunet_2023mar.onnx`), GitHub opencv_zoo as fallback, verified against the pinned sha256 in `detectors.py`. Overrides: `$PHOTO_CHECKER_YUNET_MODEL` (path), `$PHOTO_CHECKER_MODEL_URL` + `$PHOTO_CHECKER_MODEL_SHA256` (mirror). A model file in the working directory also wins when present. |
 
 ## Traps
 
-- **The exit code is 0 for a failed check.** `analyze()` returns the result and
-  the script prints it; nothing sets a non-zero status when a rule fails. A CI
-  step that tests `$?` passes a photograph that failed a rule. The `success`
-  field is the only verdict.
-- **The first run prints the model download to stdout.** The constructor of
-  `YuNetFaceDetector` prints "Скачивание модели YuNet..." before the JSON, so
-  `uv run photo.py photo.jpg | jq .success` fails on a fresh clone: the first
-  line of the stream is not JSON. Run the tool once before piping it, or read
-  the JSON from the end of the output.
-- **The model lands in the working directory.** The path in the constructor is
-  relative, so running from another directory downloads a second copy there
-  and leaves the first one behind. The file is 232,589 bytes.
-- **The reference frame is not in the repository.** `faces/` is gitignored, so
-  every debug image a fresh clone produces is the black 1000 by 1000
-  fallback, and the real frame has to be put back by hand.
-- **The photo is stretched into the frame, not letterboxed.**
-  `cv2.resize(context.image, (border_w, border_h))` ignores the aspect ratio,
-  so a 1152 by 560 photograph comes out square and distorted. The landmark
-  markers are scaled with the same two factors and stay in place.
-- **The metadata only carries what was measured before the failure.** The
-  result is dumped with `exclude_unset=True` and the chain stops at the first
-  failure, so a `background_not_white` result has the white ratio and nothing
-  else. Every metadata field is optional to a consumer.
-- **The chain order decides which error you get.** A validator that returns
-  `None` passes. `CenteringValidator` and `TiltValidator` return `None` when
-  `context.face_data` is `None`, so putting either of them ahead of the face
-  detector turns the check into a silent pass.
-- **`PhotoAnalyzer` builds a `YuNetFaceDetector` even when you pass your own
-  validators.** The detector is constructed in `__init__` before the validator
-  list is looked at, and its constructor downloads the model. A custom
-  validator list does not avoid the download.
-- **The install does not make `photo` importable.** The manifest declares
-  `[tool.setuptools.packages.find] where = ["."]` and no `py-modules`, so
-  setuptools finds no package. `import photo` raises `ModuleNotFoundError`
-  after `uv sync`.
-- **The `text` field is Russian; the `code` field is the contract.** So are the
-  usage line and the "file not found" line. A caller that shows `text` to an
-  English reader shows Russian.
-- **The detector's score threshold is OpenCV's default.**
-  `cv2.FaceDetectorYN.create` is called with the model path and the image size
-  only. A small, blurred or turned-away face is reported as no face at all.
-
-## Style / safety rails
-
-- **The thresholds are the product.** 30% white, plus or minus 10% and 25% on
-  the centring, plus or minus 15 degrees on the roll and the pitch. Changing a
-  default changes which photographs pass, so a threshold change is the
-  owner's decision and not part of a refactor.
-- **The chain order is fixed**: background, face, centring, tilt.
-- **The `code` strings are the public interface.** `background_not_white`,
-  `face_not_recognized`, `multiple_faces`, the four `centering_` codes and the
-  four `tilt_` codes, plus `load_error`. The `text` beside them is a message
-  and may be translated.
-- **stdout carries the JSON and nothing else.** The model download notice is
-  the one exception, and it is a fault. Any new notice goes to stderr.
-- **The identifiers are English, the comments and docstrings are Russian.**
-  Keep one language per layer, the way the repository does it now.
-- **Four dependencies, and the four imports.** `cv2`, `numpy`, `PIL` and
-  `pydantic`. A new import needs a new dependency in `pyproject.toml` and a
-  lock update.
-- **`ruff check photo.py` has to pass.** It reports one finding today: an
-  unused exception variable at `photo.py:160`. `ruff format --diff photo.py`
-  is already clean.
-- **The name is not settled.** The repository and the distribution are
-  `photo-checker`, the module is `photo.py`, the first README called the tool
-  Photo Validator, and the GitHub description is empty. Pick one before the
-  README is published.
+- **Exit codes are 0/1/2 now.** 0 = all passed, 1 = a check failed,
+  2 = the run failed. `--exit-zero` restores the legacy always-0. A CI
+  step must not assume the old behaviour when the flag is absent.
+- **stdout carries only the result.** The model download notice goes to
+  stderr. JSON is printed with `ensure_ascii=True` so it survives any
+  console encoding. JSONL-style piping of a single file is one object;
+  several files produce one array.
+- **The default profile is the contract.** `default` = background, face,
+  centering, tilt with the original thresholds (30% white, ±10%/±25%,
+  ±15°) in the original order, `fail_fast`. Changing a default changes
+  which photographs pass: that is an owner decision, not a refactor.
+  Stricter behaviour belongs in the `document` profile or in parameters.
+- **`code` strings are the public interface**: `background_not_white`,
+  `face_not_recognized`, `multiple_faces`, `centering_*`, `tilt_*`,
+  `load_error`, plus `image_too_small`, `image_too_large`, `face_too_small`,
+  `face_too_large`, `image_too_blurry`, `check_error`, `too_dark` (example
+  plugin). `text` beside them is a Russian message and may be translated.
+- **Dependencies are validated at pipeline construction.** A check with
+  `requires_face=True` before any `provides_face` check raises
+  `ConfigurationError`. Checks also fail (not silently pass) when called
+  directly on a context without a face or without an image.
+- **Metadata still only carries what was measured**, but in `collect_all`
+  mode that is everything measurable; skipped face-dependent checks are
+  named in `metadata.extra.skipped_checks`. Every metadata field is
+  optional to a consumer; `exclude_unset=True` is load-bearing.
+- **A plugin that raises becomes `check_error`**, it does not crash the
+  run. Duplicate registry names with a different class are rejected;
+  re-registering the same class (built-ins are also entry points) is fine.
+- **The detector is lazy.** `YuNetFaceDetector()` constructs nothing and
+  downloads nothing; the download happens on first `detect`, atomically
+  (`.onnx.part` then rename) into the user cache. `PhotoAnalyzer` only
+  builds a detector when the selected checks need one — verify with
+  `test_custom_checks_do_not_construct_detector` before touching `__init__`.
+- **The annotated image is letterboxed, not stretched.** Canvas = border
+  file size when `faces/img/border_black.png` exists, else the photo size
+  capped at 1600 px. Banner text needs a Cyrillic system font; without one
+  only the ASCII code is drawn (the old tofu-boxes bug).
+- **Integration expectations are measured, not guessed.** If a detector or
+  OpenCV upgrade flips an integration test, re-measure with the fetch
+  script's photos before changing the assertion, and say so in the commit.
+- **Detector input is capped at 1280px by default** (`max_dimension`,
+  coordinates mapped back) and the score threshold defaults to **0.7**
+  (measured on the 200-portrait dataset: recall 93.5% → 100%, zero false
+  faces on 30 landscapes; see `docs/evaluation.md`). Lower caps lose tiny
+  faces on the group fixture count-wise (180 → 156 at 1280 → 16 at 640,
+  verdict `multiple_faces` preserved at the 0.7 threshold). Do not change
+  these defaults without re-running `scripts/evaluate_dataset.py` and a
+  face-only benchmark — default-profile verdict diffs mask face loss
+  behind `background_not_white`. `--jobs > 1` gives each thread its own
+  analyzer/detector and caps OpenCV at 1 thread; explicit checks/detectors
+  always run serially in batches.
+- **Identifiers are English, comments and docstrings are Russian.** Keep
+  one language per layer. New imports that are not stdlib need a dependency
+  in `pyproject.toml` and a lock update; the CI also runs ruff.
 
 ## Where the product truth lives
 
