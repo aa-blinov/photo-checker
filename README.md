@@ -107,7 +107,7 @@ detector), and `--max-dimension PX` caps the detector input size — 1280 by
 default, which keeps verdicts on portraits while bounding detector cost on
 weak CPUs. Details and measurements: [docs/performance.md](docs/performance.md).
 
-## The checks
+## What it does
 
 Run `photo-checker --list-checks` for the live list. Built-in checks:
 
