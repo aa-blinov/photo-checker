@@ -1,20 +1,39 @@
 ---
 name: photo-checker
-description: The marks a rejected photograph carries. There is no interface beyond the JSON verdict and the debug image.
+description: The marks a rejected photograph carries, and the dark site that presents them (docs/index.html).
 colors:
   landmark: "#FF0000"
   eye-line: "#00FF00"
   nose: "#00FFFF"
   centre-cross: "#FFFF00"
   frame: "#000000"
+  ground: "#0A0A0C"
+  panel: "#121218"
+  panel-2: "#17171F"
+  ink: "#F2F2F0"
+  muted: "#B9B9C2"
+  faint: "#8E8E99"
+  line: "#26262E"
+  terminal-ground: "#0D0D11"
+  terminal-ink: "#D7D7DE"
+  accent-red: "#FF5A5A"
+  accent-green: "#34E07C"
+  accent-cyan: "#2FD4EE"
+  accent-yellow: "#F5C518"
 typography:
   verdict:
     fontFamily: "not set by the code"
     fontSize: "not set by the code"
     indent: "2 spaces"
+  site:
+    fontFamily: "Archivo, system-ui, sans-serif"
+    codeFamily: "ui-monospace, Cascadia Code, Consolas, monospace"
+    monoFamily: "ui-monospace, Cascadia Code, Consolas, monospace"
+    fontSize: "17px body"
 rounded:
   landmark: "8px"
   nose: "10px"
+  site: "14px"
 spacing:
   cross-arm: "40px"
   eye-line-width: "3px"
@@ -159,6 +178,17 @@ because a picture is a rectangle.
   written.
 - **Order:** the keys keep the order the model declares them in, so a reader
   of the raw output sees the verdict before the measurements.
+
+### The site (`docs/index.html`, GitHub Pages)
+
+- **Ground:** the frame black of the debug image, extended to a page: near-black
+  `#0A0A0C` with hairline rules and panels one step lighter.
+- **Accents:** the four mark colours, softened for screen text (red, green,
+  cyan, yellow), reserved for the legend dots, codes and focus — never body copy.
+- **Type:** Archivo (self-hosted variable font) for display and body; the
+  system monospace stack only for commands, codes and measurements.
+- **Evidence first:** the hero is the marked photograph itself beside the
+  install command; a terminal demo plays the real verdict shapes next.
 
 ## Do's and Don'ts
 

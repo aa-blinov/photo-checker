@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>photo-checker — portrait photo checks that show their work</title>
+<meta name="description" content="Pluggable portrait photo checks as JSON. White background, one centred untilted face — every rejection drawn on the photo. YuNet on CPU, built for weak machines.">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="#top" aria-label="photo-checker home">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 11V4h7M21 4h7v7M28 21v7h-7M11 28H4v-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="16" r="3.2" fill="#ff4d4d"/><circle cx="16" cy="16" r="6.5" fill="none" stroke="#22d3ee" stroke-width="1.8"/></svg>
+      <span>photo-checker</span>
+    </a>
+    <nav class="site-nav" aria-label="Sections">
+      <a href="#checks">Checks</a>
+      <a href="#plugins">Plugins</a>
+      <a href="#performance">Performance</a>
+      <a class="btn btn-small" href="https://github.com/aa-blinov/photo-checker">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero wrap">
+    <div class="hero-copy">
+      <h1>A rejection you can look at.</h1>
+      <p class="lede">Check a portrait photograph against pluggable rules — white
+      background, exactly one face, centred, untilted — and get the verdict as
+      JSON. When a rule fails, the photo comes back marked: face box,
+      landmarks, eye line, centre target.</p>
+      <div class="install-row">
+        <code class="install-cmd" id="install-cmd">pip install photo-checker</code>
+        <button class="btn btn-ghost" type="button" data-copy-target="install-cmd">Copy</button>
+      </div>
+      <p class="install-alt">or <code>uv run photo-checker photo.jpg</code> in a checkout. Python 3.10+, CPU only.</p>
+      <ul class="hero-meta">
+        <li>MIT licence</li>
+        <li>exit codes 0 / 1 / 2</li>
+        <li>111 tests, real-photo integration</li>
+      </ul>
+    </div>
+    <figure class="hero-figure">
+      <img src="assets/annotated-demo.jpg" alt="A portrait rotated by 20 degrees, marked with a white face box, red landmark dots, a green eye line, a cyan nose ring and a yellow centre cross; a banner reads tilt_right" width="900" height="1124">
+      <figcaption>
+        <span><i class="dot dot-red"></i>landmarks</span>
+        <span><i class="dot dot-green"></i>eye line</span>
+        <span><i class="dot dot-cyan"></i>nose</span>
+        <span><i class="dot dot-yellow"></i>centre target</span>
+      </figcaption>
+    </figure>
+  </section>
+
+  <section class="wrap terminal-section" aria-label="Terminal demonstration">
+    <div class="terminal" role="region" aria-live="off">
+      <div class="terminal-bar">
+        <span class="term-dot" aria-hidden="true"></span>
+        <span class="term-dot" aria-hidden="true"></span>
+        <span class="term-dot" aria-hidden="true"></span>
+        <span class="term-title">photo-checker in a terminal</span>
+        <span class="term-scenario" id="term-scenario">passing portrait</span>
+      </div>
+      <pre class="terminal-body" id="terminal-body" aria-label="Animated terminal demo"></pre>
+      <noscript><pre class="terminal-body">$ photo-checker portrait.jpg
+{ "success": true, "metadata": { "faces_count": 1, … } }   → exit 0</pre></noscript>
+    </div>
+    <p class="terminal-note">stdout carries only the verdict. The model downloads once,
+    into your cache, with a pinned sha256 — the notice goes to stderr.</p>
+  </section>
+
+  <section class="wrap" id="checks">
+    <h2>What it does</h2>
+    <p class="section-lede">Seven built-in checks. The first four are the original rules,
+    in the original order, with the original thresholds. The rest join the stricter
+    <code>document</code> profile. Every failure has a stable machine-readable code.</p>
+    <div class="checks-table" role="table" aria-label="Built-in checks">
+      <div class="check-row check-head" role="row"><span>Check</span><span>Measures</span><span>Default</span><span>Codes</span></div>
+      <div class="check-row" role="row"><code>background</code><span>share of near-white, low-saturation pixels</span><span>≥ 30% white</span><code>background_not_white</code></div>
+      <div class="check-row" role="row"><code>face</code><span>YuNet finds the face and its five landmarks</span><span>exactly 1</span><code>face_not_recognized · multiple_faces</code></div>
+      <div class="check-row" role="row"><code>centering</code><span>nose landmark against the frame centre</span><span>±10% / ±25%</span><code>centering_left/right/up/down</code></div>
+      <div class="check-row" role="row"><code>tilt</code><span>roll from the eye line, pitch from the nose</span><span>±15°</span><code>tilt_left/right/up/down</code></div>
+      <div class="check-row" role="row"><code>image_size</code><span>frame dimensions</span><span>≥ 300×300 px</span><code>image_too_small · image_too_large</code></div>
+      <div class="check-row" role="row"><code>face_size</code><span>face height against frame height</span><span>15% – 95%</span><code>face_too_small · face_too_large</code></div>
+      <div class="check-row" role="row"><code>sharpness</code><span>Laplacian variance of the frame</span><span>≥ 100</span><code>image_too_blurry</code></div>
+    </div>
+  </section>
+
+  <section class="wrap split" id="plugins">
+    <div>
+      <h2>Your rules, no fork</h2>
+      <p class="section-lede">Checks are plugins. Pick them by name, retune their
+      thresholds in a JSON or TOML config, reorder them, or write your own class —
+      it joins the registry by import path or by entry point and shows up in
+      <code>--list-checks</code> like a built-in.</p>
+      <ul class="way-list">
+        <li><strong>Config</strong> — a profile, an explicit check list with parameters, detector and debug settings.</li>
+        <li><strong>Library</strong> — pass check instances to <code>PhotoAnalyzer(checks=[...])</code>; your own detector works too.</li>
+        <li><strong>Entry point</strong> — declare <code>photo_checker.checks</code> in your own package; discovery is automatic.</li>
+      </ul>
+      <p class="section-note">Dependencies are validated at startup: a check that needs a
+      face must stand behind the check that finds one. A crashing plugin becomes a
+      <code>check_error</code> failure instead of taking the run down.</p>
+    </div>
+    <div class="code-card">
+      <div class="code-bar"><span>examples/custom_check.py</span><button class="btn btn-ghost btn-small" type="button" data-copy-target="plugin-code">Copy</button></div>
+      <pre class="code-body" id="plugin-code"><code>from photo_checker.checks import ICheck
+from photo_checker.models import CheckFailure
+import cv2
+
+class PhotographerCheck(ICheck):
+    name = "photographer"
+    description = "Mean frame brightness is at least min_brightness"
+
+    def __init__(self, min_brightness: float = 80.0):
+        self.min_brightness = min_brightness
+
+    def validate(self, context):
+        gray = cv2.cvtColor(context.image, cv2.COLOR_BGR2GRAY)
+        brightness = float(gray.mean())
+        context.set_extra("mean_brightness", round(brightness, 1))
+        if brightness &lt; self.min_brightness:
+            return CheckFailure(code="too_dark",
+                                text="Фотография слишком тёмная")
+        return None</code></pre>
+    </div>
+  </section>
+
+  <section class="wrap" id="performance">
+    <h2>Built for weak CPUs</h2>
+    <p class="section-lede">One analyser session serves a whole directory — the pipeline
+    and detector are built once, not per photograph. Detector input is capped at
+    1280px by default with coordinates mapped back, so a 12-megapixel phone photo
+    costs the same detector time as a small one. Parallelism is opt-in
+    (<code>--jobs</code>), one thread per worker, one detector per thread.</p>
+    <div class="stats">
+      <div class="stat"><strong>44 ms</strong><span>per large photo, single-threaded OpenCV, capped input</span></div>
+      <div class="stat"><strong>100%</strong><span>detector recall on 200 real portraits at the tuned threshold</span></div>
+      <div class="stat"><strong>0</strong><span>false faces on 30 landscape photographs at that threshold</span></div>
+      <div class="stat"><strong>232 KB</strong><span>one model file, sha256-pinned, served from the project bucket</span></div>
+    </div>
+    <p class="section-note">Measured, not promised — methodology and tables in
+      <a href="https://github.com/aa-blinov/photo-checker/blob/master/docs/performance.md">docs/performance.md</a> and
+      <a href="https://github.com/aa-blinov/photo-checker/blob/master/docs/evaluation.md">docs/evaluation.md</a>.</p>
+  </section>
+
+  <section class="wrap cta">
+    <h2>Run it on your next batch</h2>
+    <div class="install-row">
+      <code class="install-cmd" id="run-cmd">photo-checker portraits/</code>
+      <button class="btn btn-ghost" type="button" data-copy-target="run-cmd">Copy</button>
+    </div>
+    <p class="section-note">Directories work as arguments. Exit code 0 means every photo passed,
+    1 means at least one failed a check, 2 means the run itself failed.</p>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <span>photo-checker · MIT · © Alexander Blinov</span>
+    <nav aria-label="Footer">
+      <a href="https://github.com/aa-blinov/photo-checker">GitHub</a>
+      <a href="https://github.com/aa-blinov/photo-checker/blob/master/README.md">README</a>
+      <a href="https://github.com/aa-blinov/photo-checker/blob/master/LICENSE">License</a>
+    </nav>
+  </div>
+</footer>
+
+<script src="assets/site.js" defer></script>
+</body>
+</html>
